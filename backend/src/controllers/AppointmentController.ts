@@ -1,0 +1,123 @@
+import { Request, Response } from 'express';
+import Appointment, { AppointmentStatus } from '../models/Appointment';
+import PatientProfile from '../models/PatientProfile';
+import DoctorProfile from '../models/DoctorProfile';
+import { AuthRequest } from '../middleware/AuthMiddleware';
+import { logAudit } from '../utils/audit';
+
+export const bookAppointment = async (req: AuthRequest, res: Response) => {
+  try {
+    const { doctorId, date, slotTime, reason } = req.body;
+    const patient = await PatientProfile.findOne({ userId: req.user?.id });
+    if (!patient) return res.status(404).json({ message: 'Patient profile not found' });
+
+    const existingAppointment = await Appointment.findOne({
+      doctorId,
+      date: new Date(date),
+      slotTime,
+      status: { $nin: [AppointmentStatus.REJECTED_BY_ADMIN, AppointmentStatus.REJECTED_BY_DOCTOR, AppointmentStatus.CANCELLED_BY_PATIENT] }
+    });
+
+    if (existingAppointment) return res.status(400).json({ message: 'This slot is already booked or pending' });
+
+    const appointment = new Appointment({
+      patientId: patient._id,
+      doctorId,
+      date: new Date(date),
+      slotTime,
+      reason,
+      status: AppointmentStatus.PENDING_ADMIN_APPROVAL
+    });
+
+    await appointment.save();
+    res.status(201).json({ message: 'Appointment booked and awaiting admin approval', appointment });
+  } catch (error: any) {
+    res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+export const adminApproveReject = async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { action, adminNotes } = req.body;
+
+    const status = action === 'APPROVE' 
+      ? AppointmentStatus.PENDING_DOCTOR_ACTION 
+      : AppointmentStatus.REJECTED_BY_ADMIN;
+
+    const appointment = await Appointment.findByIdAndUpdate(id, { status, adminNotes }, { new: true });
+    if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
+
+    await logAudit(req.user?.id!, req.user?.role!, action, 'Appointment', id as string, { status, adminNotes }, String(req.ip));
+
+    res.status(200).json({ message: `Appointment ${action === 'APPROVE' ? 'approved' : 'rejected'} by admin`, appointment });
+  } catch (error: any) {
+    res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+export const doctorAcceptReject = async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { action, doctorNotes } = req.body;
+
+    let status = AppointmentStatus.REJECTED_BY_DOCTOR;
+    if (action === 'ACCEPT') status = AppointmentStatus.SCHEDULED;
+    else if (action === 'COMPLETE') status = AppointmentStatus.COMPLETED;
+
+    const appointment = await Appointment.findByIdAndUpdate(id, { status, doctorNotes }, { new: true });
+    if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
+
+    await logAudit(req.user?.id!, req.user?.role!, action, 'Appointment', id as string, { status, doctorNotes }, String(req.ip));
+
+    res.status(200).json({ message: `Appointment action ${action} processed by doctor`, appointment });
+  } catch (error: any) {
+    res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+export const getPatientAppointments = async (req: AuthRequest, res: Response) => {
+  try {
+    const patient = await PatientProfile.findOne({ userId: req.user?.id });
+    if (!patient) return res.status(404).json({ message: 'Patient profile not found' });
+
+    const appointments = await Appointment.find({ patientId: patient._id as any })
+      .populate('doctorId', 'fullName specialty')
+      .sort({ date: -1, slotTime: -1 });
+
+    res.status(200).json(appointments);
+  } catch (error: any) {
+    res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+export const getAdminQueue = async (req: AuthRequest, res: Response) => {
+  try {
+    const appointments = await Appointment.find({ status: AppointmentStatus.PENDING_ADMIN_APPROVAL })
+      .populate('patientId', 'fullName')
+      .populate('doctorId', 'fullName specialty')
+      .sort({ createdAt: 1 });
+
+    res.status(200).json(appointments);
+  } catch (error: any) {
+    res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+export const getDoctorPipeline = async (req: AuthRequest, res: Response) => {
+  try {
+    const doctor = await DoctorProfile.findOne({ userId: req.user?.id });
+    if (!doctor) return res.status(404).json({ message: 'Doctor profile not found' });
+
+    const appointments = await Appointment.find({ 
+      doctorId: doctor._id as any,
+      status: { $in: [AppointmentStatus.PENDING_DOCTOR_ACTION, AppointmentStatus.SCHEDULED, AppointmentStatus.COMPLETED] }
+    })
+      .populate('patientId', 'fullName gender dob phone')
+      .sort({ date: 1, slotTime: 1 });
+
+    res.status(200).json(appointments);
+  } catch (error: any) {
+    res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};

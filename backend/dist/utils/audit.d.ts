@@ -1,0 +1,2 @@
+export declare const logAudit: (actorId: string, actorRole: string, action: string, entityType: string, entityId: string, payloadDiff?: any, ipAddress?: string) => Promise<void>;
+//# sourceMappingURL=audit.d.ts.map
