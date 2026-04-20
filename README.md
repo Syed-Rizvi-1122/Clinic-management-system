@@ -30,16 +30,6 @@ Before launching ClinicOS, ensure you have the following installed on your machi
    npm install
    ```
 3. Check the environment variables. A `.env` file has already been created for you at `backend/.env` with default values:
-   ```env
-   PORT=5000
-   MONGODB_URI=mongodb://localhost:27017/clinicos
-   JWT_SECRET=supersecretkey123
-   JWT_EXPIRE=1h
-   JWT_REFRESH_SECRET=refreshsupersecretkey456
-   JWT_REFRESH_EXPIRE=7d
-   NODE_ENV=development
-   ```
-   **Action Required:** If you are not running MongoDB locally on the default port, update the `MONGODB_URI` to your correct database connection string.
 
 4. Seed the database. This is a crucial step to create the initial Admin, Doctor, and Patient accounts so you can test the workflows immediately:
    ```bash
